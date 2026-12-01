@@ -26,7 +26,8 @@ class GeminiProvider(LLMProvider):
         try:
             response = httpx.get(
                 f"{self.base_url}/models",
-                params={"key": self.api_key, "pageSize": 1},
+                params={"pageSize": 1},
+                headers={"x-goog-api-key": self.api_key},
                 timeout=10.0,
             )
         except httpx.HTTPError as exc:
@@ -41,7 +42,8 @@ class GeminiProvider(LLMProvider):
         try:
             response = httpx.get(
                 f"{self.base_url}/models",
-                params={"key": self.api_key, "pageSize": 200},
+                params={"pageSize": 200},
+                headers={"x-goog-api-key": self.api_key},
                 timeout=10.0,
             )
             payload = response.json()
@@ -93,16 +95,14 @@ class GeminiProvider(LLMProvider):
                 "temperature": request.temperature,
             },
         }
-        # The API key is a query parameter for Gemini's REST API, so this path
-        # streams directly instead of going through LLMProvider._post_stream.
         client = httpx.Client(timeout=httpx.Timeout(self.timeout, connect=15.0))
         try:
             with client.stream(
                 "POST",
                 f"{self.base_url}/models/{self.model}:streamGenerateContent",
-                params={"alt": "sse", "key": self.api_key},
+                params={"alt": "sse"},
                 json=body,
-                headers={"Content-Type": "application/json"},
+                headers={"x-goog-api-key": self.api_key, "Content-Type": "application/json"},
             ) as stream:
                 if stream.status_code >= 400:
                     detail = stream.read().decode("utf-8", "replace")[:800]

@@ -1350,7 +1350,8 @@ class SettingsDialog(QDialog):
         self.hotkey_backend = QComboBox()
         for value, label in (
             ("auto", "Auto"),
-            ("evdev", "evdev (true key events, needs input group)"),
+            ("portal", "KDE Global Shortcuts (adds Space)"),
+            ("evdev", "evdev (requires keyboard device access)"),
             ("pynput", "pynput (X11)"),
             ("gnome", "GNOME keybinding (adds Space, toggle)"),
             ("manual", "Panel button only"),
@@ -1360,9 +1361,9 @@ class SettingsDialog(QDialog):
         self.hotkey_combo = QComboBox()
         self.hotkey_combo.setEditable(True)
         self.hotkey_combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
-        for combo in ("ctrl+alt", "ctrl+shift", "alt+shift", "super+shift", "fn+super"):
+        for combo in ("ctrl+alt+shift", "ctrl+alt", "ctrl+shift", "alt+shift", "super+shift", "fn+super"):
             self.hotkey_combo.addItem(hotkey_label(combo), combo)
-        self.hotkey_combo.lineEdit().setPlaceholderText("ctrl+alt")
+        self.hotkey_combo.lineEdit().setPlaceholderText("ctrl+alt+shift")
 
         self.hotkey_mode = QComboBox()
         for value, label in (
@@ -1380,9 +1381,9 @@ class SettingsDialog(QDialog):
         hotkey_form.addRow("Mode", self.hotkey_mode)
         hotkey_form.addRow("", self.fn_check)
         hotkey_hint = QLabel(
-            "Ctrl+Alt+Space is the recommended default. GNOME adds Space and "
-            "uses press-once-to-start, press-again-to-stop. Avoid Super+Space "
-            "(input-source switch). Fn usually never reaches Linux."
+            "Plasma uses the key shown in its shortcut dialog. The suggested key is "
+            "Ctrl+Alt+Shift+Space. Use Plasma Settings to change an assigned shortcut. "
+            "Fn usually never reaches Linux."
         )
         hotkey_hint.setObjectName("Tertiary")
         hotkey_hint.setWordWrap(True)

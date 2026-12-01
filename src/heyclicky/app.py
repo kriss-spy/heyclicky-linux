@@ -13,6 +13,7 @@ import os
 import platform
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 from PyQt6.QtCore import QObject, QTimer
@@ -21,7 +22,7 @@ from PyQt6.QtWidgets import QApplication, QSystemTrayIcon
 
 from . import __version__
 from .audio import list_input_devices, probe_microphone
-from .capture import CaptureError, ScreenCaptureService, qt_screens
+from .capture import APP_ID, CaptureError, ScreenCaptureService, kde_wayland, qt_screens
 from .config import Config, config_path, load_config
 from .hotkey import fn_key_supported, resolve_hotkey_backend, watch_keys
 from .llm.factory import PROVIDERS, make_provider
@@ -271,7 +272,9 @@ def collect_doctor(config: Config) -> dict:
     report["commands"] = commands
 
     session_type = str(report["session"]["type"]).lower()
-    if session_type == "wayland":
+    if kde_wayland():
+        report["notes"].append("Plasma shortcuts require the desktop entry and first-run shortcut selection.")
+    elif session_type == "wayland":
         report["notes"].append(
             "Wayland: global hotkeys need the evdev backend (input group) or a GNOME "
             "custom keybinding; screen capture uses the ScreenCast portal and asks "
@@ -320,9 +323,10 @@ def run_capture_test(config: Config) -> int:
     except CaptureError as exc:
         print(f"capture failed: {exc}", file=sys.stderr)
         return 1
+    directory = Path(tempfile.mkdtemp(prefix="heyclicky-capture-"))
     paths = []
     for index, image in enumerate(bundle.images, start=1):
-        path = Path(f"/tmp/heyclicky-capture-{index}.jpg")
+        path = directory / f"screen-{index}.jpg"
         path.write_bytes(image.data)
         paths.append(str(path))
         print(
@@ -342,8 +346,8 @@ def run_capture_test(config: Config) -> int:
 def run_app(config: Config, args: argparse.Namespace) -> int:
     app = QApplication(sys.argv[:1])
     app.setApplicationName("heyclicky")
-    app.setApplicationDisplayName("Clicky")
-    app.setDesktopFileName("heyclicky")
+    app.setApplicationDisplayName("HeyClicky")
+    app.setDesktopFileName(APP_ID)
     app.setWindowIcon(app_icon())
     app.setQuitOnLastWindowClosed(False)
     app.setStyleSheet(theme.qss())

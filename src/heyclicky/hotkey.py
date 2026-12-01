@@ -22,14 +22,23 @@ the desktop refuses global shortcuts.
 from __future__ import annotations
 
 import glob
+import logging
 import os
 import shutil
 import subprocess
 import sys
 import threading
 import time
+import uuid
 from abc import ABC, abstractmethod
 from collections.abc import Callable
+
+from .capture import (
+    PORTAL, PORTAL_PATH, _import_gi, _portal_bus, _portal_call, _portal_close_session,
+    kde_wayland, portal_desktop_entry_available,
+)
+
+log = logging.getLogger(__name__)
 
 MODIFIER_CODES = {
     "ctrl": {"KEY_LEFTCTRL", "KEY_RIGHTCTRL"},
@@ -470,6 +479,132 @@ class GnomeHotkeyBackend(HotkeyBackend):
         return text
 
 
+class PortalHotkeyBackend(HotkeyBackend):
+    id = "portal"
+    display_name = "KDE Global Shortcuts"
+    interface = "org.freedesktop.portal.GlobalShortcuts"
+
+    def __init__(self, combo: str) -> None:
+        super().__init__(combo)
+        self._stop = threading.Event()
+        self._worker: threading.Thread | None = None
+        self.trigger = ""
+        self.error = ""
+        self.on_status: Callable[[], None] = lambda: None
+        self.on_lost: Callable[[], None] = lambda: None
+
+    def available(self) -> tuple[bool, str]:
+        if not kde_wayland() or _import_gi() is None:
+            return False, "KDE Wayland and Fedora PyGObject are required"
+        if "fn" in self.combo:
+            return False, "the portal cannot bind Fn"
+        if not portal_desktop_entry_available():
+            return False, "run install.sh to register the desktop entry"
+        return True, "ready to request a Plasma shortcut"
+
+    def start(self, on_press: Callable[[], None], on_release: Callable[[], None]) -> None:
+        ready, detail = self.available()
+        if not ready:
+            raise HotkeyError(detail)
+        self._on_press, self._on_release = on_press, on_release
+        self._stop.clear()
+        self._worker = threading.Thread(target=self._run, name="heyclicky-shortcut", daemon=True)
+        self._worker.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._worker is not None:
+            self._worker.join(timeout=0.25)
+
+    def _run(self) -> None:
+        from gi.repository import Gio, GLib
+
+        context = GLib.MainContext.new()
+        context.push_thread_default()
+        bus = None
+        session = ""
+        subscriptions = []
+        pressed = False
+
+        def on_event(_bus, _sender, _path, _interface, signal, parameters, *_):
+            nonlocal pressed
+            if self._stop.is_set():
+                return
+            if signal in ("Closed", "NameOwnerChanged"):
+                self.error = "the shortcut session ended"
+                self.on_status()
+                if pressed:
+                    pressed = False
+                    self.on_lost()
+                self._stop.set()
+                return
+            handle, shortcut_id, *_ = parameters.unpack()
+            if handle != session or shortcut_id != "push-to-talk":
+                return
+            if signal == "Activated" and not pressed:
+                pressed = True
+                self._on_press()
+            elif signal == "Deactivated" and pressed:
+                pressed = False
+                self._on_release()
+
+        try:
+            bus = _portal_bus()
+            response, result = _portal_call(
+                self.interface, "CreateSession", "(a{sv})",
+                ({"session_handle_token": GLib.Variant("s", f"shortcuts_{uuid.uuid4().hex}")},),
+                stop=self._stop,
+            )
+            session = result.get("session_handle", "")
+            if response or not session:
+                raise HotkeyError("Plasma did not create a shortcut session")
+            modifiers = {"ctrl": "CTRL", "alt": "ALT", "shift": "SHIFT", "super": "LOGO"}
+            preferred = "+".join([*(modifiers[key] for key in self.combo), "space"])
+            shortcut = ("push-to-talk", {
+                "description": GLib.Variant("s", "Talk to HeyClicky"),
+                "preferred_trigger": GLib.Variant("s", preferred),
+            })
+            response, result = _portal_call(
+                self.interface, "BindShortcuts", "(oa(sa{sv})sa{sv})",
+                (session, [shortcut], "", {}), stop=self._stop,
+            )
+            shortcuts = dict(result.get("shortcuts", []))
+            self.trigger = shortcuts.get("push-to-talk", {}).get("trigger_description", "")
+            if response or not self.trigger:
+                raise HotkeyError("no shortcut was assigned in Plasma")
+            for interface, signal, path in (
+                (self.interface, "Activated", PORTAL_PATH),
+                (self.interface, "Deactivated", PORTAL_PATH),
+                ("org.freedesktop.portal.Session", "Closed", session),
+            ):
+                subscriptions.append(bus.signal_subscribe(
+                    PORTAL, interface, signal, path, None, Gio.DBusSignalFlags.NONE, on_event,
+                ))
+            subscriptions.append(bus.signal_subscribe(
+                "org.freedesktop.DBus", "org.freedesktop.DBus", "NameOwnerChanged",
+                "/org/freedesktop/DBus", PORTAL, Gio.DBusSignalFlags.NONE, on_event,
+            ))
+            self.on_status()
+            while not self._stop.wait(0.01):
+                while context.pending() and not self._stop.is_set():
+                    context.iteration(False)
+        except Exception as exc:
+            if not self._stop.is_set():
+                self.error = str(exc)
+                log.warning("KDE shortcut unavailable: %s", self.error)
+                self.on_status()
+        finally:
+            if bus is not None:
+                for subscription in subscriptions:
+                    bus.signal_unsubscribe(subscription)
+                if session:
+                    try:
+                        _portal_close_session(session)
+                    except GLib.Error:
+                        pass
+            context.pop_thread_default()
+
+
 class ManualHotkeyBackend(HotkeyBackend):
     id = "manual"
     display_name = "In-app button only"
@@ -490,6 +625,7 @@ class ManualHotkeyBackend(HotkeyBackend):
 
 
 BACKEND_CLASSES: dict[str, type[HotkeyBackend]] = {
+    "portal": PortalHotkeyBackend,
     "evdev": EvdevHotkeyBackend,
     "pynput": PynputHotkeyBackend,
     "gnome": GnomeHotkeyBackend,
@@ -547,6 +683,8 @@ def resolve_hotkey_backend(config, forced: str | None = None) -> HotkeyBackend:
 
     session = os.environ.get("XDG_SESSION_TYPE", "").lower()
     order = ["evdev", "pynput"] if session != "wayland" else ["evdev", "gnome"]
+    if kde_wayland():
+        order = ["portal", "evdev"]
 
     candidates = [requested_combo]
     requested_mods = _safe_parse(requested_combo)

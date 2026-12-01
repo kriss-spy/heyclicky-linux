@@ -4,8 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 if [[ ! -x .venv/bin/python ]]; then
-  echo "No virtualenv found. Run ./install.sh once, or create one with:" >&2
-  echo "  python3 -m venv .venv && .venv/bin/pip install -e ." >&2
+  echo "Run ./install.sh to set up the Fedora KDE build." >&2
   exit 1
 fi
 

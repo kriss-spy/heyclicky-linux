@@ -44,9 +44,17 @@ from .config import Config
 from .geometry import ScreenGeometry, screen_for_point
 from .prompts import screen_label
 
+APP_ID = "io.github.kriss_spy.HeyClicky"
+PORTAL = "org.freedesktop.portal.Desktop"
+PORTAL_PATH = "/org/freedesktop/portal/desktop"
+
 
 class CaptureError(RuntimeError):
     """A user-facing screen capture failure with an actionable message."""
+
+
+class CaptureCancelled(CaptureError):
+    """The user declined a portal request or the app cancelled it."""
 
 
 @dataclass(frozen=True)
@@ -434,6 +442,22 @@ _PORTAL_BUS = None
 _PORTAL_BUS_LOCK = threading.Lock()
 
 
+def kde_wayland() -> bool:
+    return (
+        os.environ.get("XDG_SESSION_TYPE", "").lower() == "wayland"
+        and "kde" in os.environ.get("XDG_CURRENT_DESKTOP", "").lower().split(":")
+    )
+
+
+def portal_desktop_entry_available() -> bool:
+    from gi.repository import Gio
+
+    try:
+        return Gio.DesktopAppInfo.new(f"{APP_ID}.desktop") is not None
+    except TypeError:  # PyGObject raises when the desktop entry is absent.
+        return False
+
+
 def _portal_bus():
     """Return a process-wide session-bus connection.
 
@@ -445,16 +469,17 @@ def _portal_bus():
     with _PORTAL_BUS_LOCK:
         if _PORTAL_BUS is None:
             _import_gi()
-            from gi.repository import Gio
+            from gi.repository import Gio, GLib
 
-            _PORTAL_BUS = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+            bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+            if kde_wayland() and portal_desktop_entry_available():
+                bus.call_sync(
+                    PORTAL, PORTAL_PATH, "org.freedesktop.host.portal.Registry", "Register",
+                    GLib.Variant("(sa{sv})", (APP_ID, {})), None,
+                    Gio.DBusCallFlags.NONE, 3000, None,
+                )
+            _PORTAL_BUS = bus
         return _PORTAL_BUS
-
-
-def _portal_timeout(loop, outcome: dict) -> bool:
-    outcome["timed_out"] = True
-    loop.quit()
-    return False
 
 
 def _portal_call(
@@ -463,7 +488,8 @@ def _portal_call(
     signature: str,
     values: tuple,
     *,
-    timeout_ms: int = 60_000,
+    timeout_ms: int = 120_000,
+    stop: threading.Event | None = None,
 ) -> tuple[int, dict]:
     """Call a portal request method and wait for its ``Response`` signal.
 
@@ -493,6 +519,17 @@ def _portal_call(
     loop = GLib.MainLoop(loop_context)
     outcome: dict = {"done": False, "response": -1, "results": {}}
     accepted_paths: set[str] = set()
+    deadline = time.monotonic() + timeout_ms / 1000
+
+    def check_deadline(*_):
+        if stop is not None and stop.is_set():
+            outcome["cancelled"] = True
+        elif time.monotonic() >= deadline:
+            outcome["timed_out"] = True
+        else:
+            return True
+        loop.quit()
+        return False
 
     def on_response(_connection, _sender, object_path, _interface, _signal, parameters, *_):
         if object_path not in accepted_paths:
@@ -521,9 +558,9 @@ def _portal_call(
     loop_context.push_thread_default()
     try:
         subscription = subscribe(expected_path)
-        timeout_id = GLib.timeout_add_seconds(
-            120, lambda: _portal_timeout(loop, outcome)
-        )
+        timer = GLib.timeout_source_new(100)
+        timer.set_callback(check_deadline)
+        timer.attach(loop_context)
     finally:
         loop_context.pop_thread_default()
 
@@ -536,12 +573,12 @@ def _portal_call(
             GLib.Variant(signature, tuple(args)),
             GLib.VariantType("(o)"),
             Gio.DBusCallFlags.NONE,
-            timeout_ms,
+            min(timeout_ms, 5000),
             None,
         )
     except Exception as exc:
         bus.signal_unsubscribe(subscription)
-        GLib.source_remove(timeout_id)
+        timer.destroy()
         raise CaptureError(f"{interface}.{method} failed: {exc}") from exc
 
     request_path = result.unpack()[0]
@@ -558,10 +595,14 @@ def _portal_call(
         if not outcome["done"]:
             loop.run()
     finally:
-        if not outcome.get("timed_out"):
-            GLib.source_remove(timeout_id)
+        timer.destroy()
         bus.signal_unsubscribe(subscription)
 
+    if outcome.get("cancelled") or outcome.get("timed_out"):
+        bus.call(PORTAL, request_path, "org.freedesktop.portal.Request", "Close", None,
+                 None, Gio.DBusCallFlags.NONE, 3000, None, None)
+    if outcome.get("cancelled"):
+        raise CaptureCancelled("the app cancelled the desktop request")
     if outcome.get("timed_out"):
         raise CaptureError(
             f"{interface}.{method} timed out waiting for the desktop prompt "
@@ -632,7 +673,7 @@ def _import_gst():
 class _StreamGrabber:
     """Keeps the newest frame of one PipeWire screencast stream."""
 
-    def __init__(self, node_id: int) -> None:
+    def __init__(self, node_id: int, serial: int | None, remote_fd: int) -> None:
         Gst = _import_gst()
         if Gst is None:
             raise CaptureError(
@@ -640,15 +681,26 @@ class _StreamGrabber:
                 "(sudo apt install python3-gi gstreamer1.0-pipewire)"
             )
         self._Gst = Gst
-        self._latest: tuple[int, int, bytes] | None = None
+        import gi
+
+        gi.require_version("GstVideo", "1.0")
+        from gi.repository import GstVideo
+
+        self._video_info = GstVideo.VideoInfo
+        self._latest: tuple[int, int, int, int, bytes] | None = None
         self._lock = threading.Lock()
         self._pipeline = Gst.parse_launch(
-            f"pipewiresrc path={node_id} do-timestamp=true "
+            f"pipewiresrc name=heyclicky_source fd={remote_fd} do-timestamp=true "
             "! videoconvert "
             "! video/x-raw,format=RGB "
             "! appsink name=heyclicky_sink max-buffers=1 drop=true "
             "sync=false emit-signals=true"
         )
+        source = self._pipeline.get_by_name("heyclicky_source")
+        if serial is not None and source.find_property("target-object") is not None:
+            source.set_property("target-object", str(serial))
+        else:
+            source.set_property("path", str(node_id))
         sink = self._pipeline.get_by_name("heyclicky_sink")
         if sink is None:
             raise CaptureError("could not build the PipeWire capture pipeline")
@@ -665,9 +717,7 @@ class _StreamGrabber:
         if sample is None:
             return self._Gst.FlowReturn.OK
         buffer = sample.get_buffer()
-        structure = sample.get_caps().get_structure(0)
-        width = int(structure.get_value("width"))
-        height = int(structure.get_value("height"))
+        video = self._video_info.new_from_caps(sample.get_caps())
         ok, info = buffer.map(self._Gst.MapFlags.READ)
         if not ok:
             return self._Gst.FlowReturn.OK
@@ -676,7 +726,7 @@ class _StreamGrabber:
         finally:
             buffer.unmap(info)
         with self._lock:
-            self._latest = (width, height, data)
+            self._latest = (video.width, video.height, video.offset[0], video.stride[0], data)
         return self._Gst.FlowReturn.OK
 
     def grab(self, timeout: float = 4.0) -> Image.Image:
@@ -687,10 +737,14 @@ class _StreamGrabber:
                 with self._lock:
                     latest = self._latest
                 if latest is not None:
-                    width, height, data = latest
+                    width, height, offset, stride, data = latest
                     return Image.frombuffer(
-                        "RGB", (width, height), data, "raw", "RGB", 0, 1
+                        "RGB", (width, height), data[offset:], "raw", "RGB", stride, 1
                     ).copy()
+                message = self._pipeline.get_bus().pop_filtered(self._Gst.MessageType.ERROR)
+                if message is not None:
+                    error, _debug = message.parse_error()
+                    raise CaptureError(f"PipeWire stream failed: {error.message}")
                 if time.monotonic() >= deadline:
                     raise CaptureError(
                         "the screen share produced no frames. Stop the share and "
@@ -736,6 +790,20 @@ def _portal_close_session(handle: str) -> None:
     )
 
 
+def _open_pipewire_remote(handle: str) -> int:
+    from gi.repository import Gio, GLib
+
+    try:
+        result, fds = _portal_bus().call_with_unix_fd_list_sync(
+            PORTAL, PORTAL_PATH, "org.freedesktop.portal.ScreenCast", "OpenPipeWireRemote",
+            GLib.Variant("(oa{sv})", (handle, {})), GLib.VariantType("(h)"),
+            Gio.DBusCallFlags.NONE, 5000, None, None,
+        )
+        return fds.get(result.unpack()[0])
+    except GLib.Error as exc:
+        raise CaptureError(f"Could not open the portal PipeWire stream: {exc.message}") from exc
+
+
 class _ScreenCastSession:
     """One long-lived ScreenCast session shared by all captures."""
 
@@ -743,7 +811,6 @@ class _ScreenCastSession:
         self._lock = threading.RLock()
         self.session_handle: str | None = None
         self.streams: list[tuple[int, dict]] = []
-        self._grabbers: dict[int, _StreamGrabber] = {}
 
     def ensure(self, config: Config | None) -> None:
         with self._lock:
@@ -789,7 +856,7 @@ class _ScreenCastSession:
                     (handle, select_options),
                 )
                 if response != 0:
-                    raise CaptureError(
+                    raise CaptureCancelled(
                         "screen sharing was cancelled. Press the shortcut again and "
                         "select the monitor(s) to share."
                     )
@@ -801,7 +868,7 @@ class _ScreenCastSession:
                     (handle, "", {}),
                 )
                 if response != 0:
-                    raise CaptureError("screen sharing was cancelled")
+                    raise CaptureCancelled("screen sharing was cancelled")
 
                 streams = results.get("streams") or []
                 if not streams:
@@ -820,8 +887,6 @@ class _ScreenCastSession:
             self.streams = [
                 (int(node), dict(props or {})) for node, props in streams
             ]
-            for node, _props in self.streams:
-                self._grabbers[node] = _StreamGrabber(node)
 
             token = results.get("restore_token")
             if token and config is not None:
@@ -832,16 +897,18 @@ class _ScreenCastSession:
                     pass
 
     def grab(self, node: int, timeout: float = 4.0) -> Image.Image:
-        grabber = self._grabbers.get(node)
-        if grabber is None:
-            raise CaptureError("the screen-share stream is no longer available")
-        return grabber.grab(timeout)
+        with self._lock:
+            if self.session_handle is None:
+                raise CaptureError("the screen-share stream is no longer available")
+            serial = dict(self.streams)[node].get("pipewire-serial")
+            fd = _open_pipewire_remote(self.session_handle)
+            try:
+                return _StreamGrabber(node, serial, fd).grab(timeout)
+            finally:
+                os.close(fd)
 
     def close(self) -> None:
         with self._lock:
-            for grabber in self._grabbers.values():
-                grabber.stop()
-            self._grabbers.clear()
             self.streams = []
             handle = self.session_handle
             self.session_handle = None

@@ -60,7 +60,7 @@ class GeminiSTT(STTEngine):
         try:
             response = httpx.post(
                 f"{self.base_url}/models/{self.model}:generateContent",
-                params={"key": self.api_key},
+                headers={"x-goog-api-key": self.api_key},
                 json=body,
                 timeout=60.0,
             )
@@ -74,7 +74,7 @@ class GeminiSTT(STTEngine):
             payload = response.json()
             candidates = payload.get("candidates") or []
             parts = (candidates[0].get("content") or {}).get("parts") or []
-            text = "".join(part.get("text", "") for part in parts)
+            text = "".join(part.get("text", "") for part in parts if not part.get("thought"))
         except (ValueError, IndexError) as exc:
             raise STTError("Gemini returned an invalid transcription response") from exc
         return self.clean(text)

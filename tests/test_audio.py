@@ -63,3 +63,12 @@ def test_pcm_to_wav_roundtrip():
 
 def test_duration_of_bad_wav_is_zero():
     assert wav_duration_seconds(b"not a wav") == 0.0
+
+
+def test_local_whisper_converts_recorded_pcm_to_float32():
+    from heyclicky.stt.local_whisper import _whisper_samples
+
+    source = np.array([-32768, 0, 16384, 32767], dtype="<i2")
+    decoded = _whisper_samples(pcm_to_wav(source.tobytes(), sample_rate=16000))
+    assert decoded.dtype == np.float32
+    np.testing.assert_allclose(decoded, [-1, 0, 0.5, 32767 / 32768])

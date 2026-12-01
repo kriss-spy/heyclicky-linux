@@ -1,13 +1,13 @@
 [Desktop Entry]
 Type=Application
 Version=1.0
-Name=Clicky
+Name=HeyClicky (Fedora)
 GenericName=AI Companion
 Comment=Push-to-talk AI companion with screen awareness
-Exec=@EXEC@
+Exec="@EXEC@"
 Icon=heyclicky
 Terminal=false
 Categories=Utility;Accessibility;
 Keywords=ai;assistant;voice;screen;groq;gemini;ollama;
 StartupNotify=false
-StartupWMClass=heyclicky
+StartupWMClass=io.github.kriss_spy.HeyClicky

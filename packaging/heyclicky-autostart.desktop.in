@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Version=1.0
-Name=Clicky
+Name=HeyClicky (Fedora)
 GenericName=AI Companion
 Comment=Push-to-talk AI companion with screen awareness
 Exec=@EXEC@ --no-welcome

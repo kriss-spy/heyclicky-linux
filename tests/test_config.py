@@ -14,7 +14,7 @@ def test_defaults_are_loaded(tmp_path, monkeypatch):
     assert config.get("llm.provider") == "openrouter"
     assert config.get("llm.reasoning") == "off"
     assert config.get("capture.max_dimension") == 1280
-    assert config.get("hotkey.combo") == "ctrl+alt"
+    assert config.get("hotkey.combo") == "ctrl+alt+shift"
     assert config.get("hotkey.mode") == "auto"
     assert config.get("hotkey.fallback_combo") == "ctrl+shift"
     assert config.path == tmp_path / "config.json"
@@ -46,6 +46,19 @@ def test_env_keys_override_file(tmp_path, monkeypatch):
     assert config.get("llm.groq.api_key") == "from-env"
     assert config.get("llm.gemini.api_key") == "gemini-env"
     assert config.get("llm.provider") == "gemini"
+
+
+def test_desktop_loads_dotenv_without_copying_api_key_to_json(tmp_path, monkeypatch):
+    monkeypatch.delenv(CONFIG_DIR_ENV, raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    directory = tmp_path / "heyclicky"
+    directory.mkdir()
+    (directory / ".env").write_text("GEMINI_API_KEY=from-desktop-file\n")
+    config = load_config()
+    assert config.get("llm.gemini.api_key") == "from-desktop-file"
+    config.save()
+    assert "from-desktop-file" not in (directory / "config.json").read_text()
 
 
 def test_ollama_host_without_scheme(tmp_path, monkeypatch):

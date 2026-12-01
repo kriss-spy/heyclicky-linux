@@ -19,11 +19,7 @@ class OpenRouterProvider(LLMProvider):
     id = "openrouter"
     display_name = "OpenRouter"
     supports_vision_default = True
-    rate_limit_hint = (
-        "OpenRouter's free requests are used up or throttled right now. "
-        "Add $10 of credits to unlock 1,000 free requests per day, or add a "
-        "Gemini API key in Settings for a fast free vision model."
-    )
+    rate_limit_hint = "The model endpoint is rate-limiting requests. Try again later or select another vision model."
 
     def __init__(
         self,
@@ -51,7 +47,7 @@ class OpenRouterProvider(LLMProvider):
         lowered = self.model.lower()
         return any(
             marker in lowered
-            for marker in ("vision", "vl", "gemma", "gpt-4", "claude", "omni", "inkling")
+            for marker in ("vision", "vl", "gemma", "gpt-4", "gpt-5", "gpt-6", "claude", "omni", "inkling")
         )
 
     def _headers(self) -> dict[str, str]:
@@ -121,7 +117,7 @@ class OpenRouterProvider(LLMProvider):
     def _stream(self, request: ChatRequest, emit: Callable[[str], None], cancel: threading.Event) -> str:
         if not self.api_key:
             raise ProviderError(
-                "OpenRouter needs an API key. Add one in Settings or set OPENROUTER_GEMMA_API_KEY."
+                "OpenRouter needs an API key. Add one in Settings or set OPENROUTER_API_KEY."
             )
         body = {
             "model": self.model,

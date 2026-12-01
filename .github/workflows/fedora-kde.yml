@@ -1,0 +1,26 @@
+name: Fedora 44 build and tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fedora-44:
+    runs-on: ubuntu-latest
+    container: fedora:44
+    steps:
+      - name: Install Fedora build dependencies
+        run: |
+          dnf install -y git uv gcc-c++ pkgconf-pkg-config qt6-qtbase-devel \
+            qt6-qtwayland layer-shell-qt-devel python3-pyqt6-base python3-gobject
+      - uses: actions/checkout@v4
+      - name: Build with Fedora Python and Qt
+        run: ./install.sh --dev --venv-only
+      - name: Run headless tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: .venv/bin/python -m pytest

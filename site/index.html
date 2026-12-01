@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>HeyClicky for Linux — point at anything, just ask</title>
-<meta name="description" content="A push-to-talk AI companion for Ubuntu. Hold a key, ask a question, and Clicky looks at your screen, points at the answer, and says it out loud.">
+<title>HeyClicky for Fedora KDE — point at anything, just ask</title>
+<meta name="description" content="A push-to-talk AI companion for Fedora 44 KDE Plasma Wayland. Hold a key, ask a question, and Clicky looks at your screen, points at the answer, and says it out loud.">
 <script>document.documentElement.classList.add('js');</script>
 <style>
   :root {
@@ -296,7 +296,7 @@
   <div class="wrap">
     <section class="hero" style="border:0;padding-top:84px">
       <div>
-        <span class="eyebrow">Open source · Ubuntu &amp; friends</span>
+        <span class="eyebrow">Open source · Fedora 44 KDE Wayland</span>
         <h1>Point at anything.<br><span class="dim">Just ask.</span></h1>
         <p class="lede">
           HeyClicky is a push-to-talk companion that sees your screen. Hold a key,
@@ -309,7 +309,7 @@
           <button class="copy" data-copy="cd heyclicky-linux && ./install.sh">Copy</button>
         </div>
         <p class="hint">
-          Creates a private venv and a launcher. X11 is fully supported; <a href="#wayland">Wayland notes here</a>.
+          For Fedora 44 x86_64 with KDE Plasma Wayland. <a href="../docs/FEDORA-KDE.md">See the setup guide</a>.
         </p>
       </div>
 
@@ -372,7 +372,7 @@
   <section id="features">
     <div class="wrap">
       <div class="section-head reveal">
-        <h2>Everything the Mac app does, rebuilt for Linux</h2>
+        <h2>Spoken screen guidance on Fedora KDE</h2>
         <p>A native PyQt6 port of the open-source Swift original — same behaviour, same restraint, no Electron.</p>
       </div>
       <div class="grid">
@@ -421,7 +421,7 @@
         <h2>Small on purpose</h2>
         <p style="color:var(--text-2);margin:0">The original kept its UI to a single glanceable panel. This port keeps that discipline and adds the Linux plumbing underneath.</p>
         <ul class="checks">
-          <li><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5L20 7"/></svg>Push-to-talk on X11, or GNOME toggle binding on Wayland</li>
+          <li><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5L20 7"/></svg>Hold-to-talk through KDE Global Shortcuts</li>
           <li><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5L20 7"/></svg>Live provider and model health checks before you talk</li>
           <li><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5L20 7"/></svg>Ten-exchange memory for follow-up questions</li>
           <li><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5L20 7"/></svg>Overlay hides itself before screenshots — no feedback loop</li>
@@ -468,8 +468,8 @@
   <section id="install">
     <div class="wrap">
       <div class="section-head reveal">
-        <h2>Install in one command</h2>
-        <p>Python 3.10+, a working microphone and a desktop session. The installer creates a private venv and a launcher — nothing system-wide.</p>
+        <h2>Install on Fedora 44</h2>
+        <p>Install the Fedora dependencies from the <a href="../docs/FEDORA-KDE.md">setup guide</a>. Then run the user installer.</p>
       </div>
 
       <div class="install reveal" style="max-width:640px">
@@ -480,8 +480,8 @@
       <div class="note reveal" id="wayland">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5v.5"/></svg>
         <div>
-          <strong>A note on Wayland</strong>
-          <p>Global hotkeys and silent screenshots are restricted by design. For the full push-to-talk experience, log into an <b>Xorg</b> session. On Wayland, HeyClicky falls back to a GNOME keybinding toggle and the XDG portal for capture — it will ask permission the first time. Fn chords work only when the laptop firmware reports the Fn key; otherwise HeyClicky falls back to another combo. Details in <a href="../docs/LINUX_NOTES.md" style="color:var(--text)">docs/LINUX_NOTES.md</a>.</p>
+          <strong>KDE Plasma Wayland</strong>
+          <p>Plasma manages the global shortcut. The overlay uses KWin layer shell. See the <a href="../docs/FEDORA-KDE.md">KDE setup and verification steps</a>.</p>
         </div>
       </div>
 
@@ -505,7 +505,7 @@
 
 <footer>
   <div class="wrap">
-    <span>HeyClicky for Linux · MIT</span>
+    <span>HeyClicky for Fedora KDE · MIT</span>
     <div class="right">
       <a href="https://github.com/farzaa/clicky">Original project</a>
       <a href="../docs/REVERSE_ENGINEERING.md">Architecture</a>

@@ -28,9 +28,11 @@ from PyQt6.QtGui import (
 )
 from PyQt6.QtWidgets import QWidget
 
+from ..capture import kde_wayland
 from ..geometry import bezier_point, flight_plan, smoothstep
 from ..state import VoiceState
 from . import theme
+from .layer_shell import apply_layer_shell
 
 BUBBLE_OFFSET = (10.0, 18.0)
 POINTER_PHRASES = ("right here!", "this one!", "over here!", "click this!", "here it is!", "found it!")
@@ -142,9 +144,13 @@ class OverlayWindow(QWidget):
     def _place_on_screen(self) -> None:
         geometry = self._screen_geometry
         if os.environ.get("XDG_SESSION_TYPE", "").lower() == "wayland":
-            # Wayland compositors decide window placement. setScreen + full
-            # screen is the closest a normal client can get without layer-shell.
+            self.winId()
             handle = self.windowHandle()
+            if handle is not None and kde_wayland() and QGuiApplication.platformName().startswith("wayland"):
+                if apply_layer_shell(handle, self.qscreen):
+                    self.resize(geometry.size())
+                    self.show()
+                    return
             if handle is not None:
                 handle.setScreen(self.qscreen)
             self.showFullScreen()

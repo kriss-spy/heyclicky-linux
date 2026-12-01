@@ -27,11 +27,10 @@ dependencies = [
     "mss>=9.0",
     "numpy>=1.24",
     "edge-tts>=6.1",
-    "evdev>=1.7; sys_platform == 'linux'",
-    "pynput>=1.7",
 ]
 
 [project.optional-dependencies]
+legacy-hotkeys = ["evdev>=1.7; sys_platform == 'linux'", "pynput>=1.7"]
 local-stt = ["faster-whisper>=1.0"]
 dev = ["pytest>=8.0", "pytest-qt>=4.4", "ruff>=0.5", "build>=1.0"]
 

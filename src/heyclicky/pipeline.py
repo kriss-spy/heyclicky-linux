@@ -23,7 +23,7 @@ from .audio import MicrophoneRecorder, wav_duration_seconds
 from .capture import CaptureBundle, CaptureError, ScreenCaptureService, ScreenInfo
 from .config import Config
 from .geometry import choose_target_screen, map_screenshot_point
-from .hotkey import HotkeyBackend, HotkeyError, hotkey_label, resolve_hotkey_backend
+from .hotkey import HotkeyBackend, HotkeyError, PortalHotkeyBackend, hotkey_label, resolve_hotkey_backend
 from .llm.base import ChatRequest, ImageAttachment, LLMProvider, ProviderError, StreamCancelled
 from .llm.factory import DISPLAY_NAMES as LLM_DISPLAY_NAMES
 from .llm.factory import make_provider
@@ -69,6 +69,8 @@ class Pipeline(QObject):
     _state_requested = pyqtSignal(object)
     _max_reached = pyqtSignal()
     _hide_later_requested = pyqtSignal()
+    _shortcut_status_changed = pyqtSignal()
+    _shortcut_lost = pyqtSignal()
 
     def __init__(
         self,
@@ -121,6 +123,8 @@ class Pipeline(QObject):
         self._state_requested.connect(self._apply_state)
         self._max_reached.connect(self._handle_max_recording)
         self._hide_later_requested.connect(self._schedule_transient_hide)
+        self._shortcut_status_changed.connect(self._emit_shortcut_hint)
+        self._shortcut_lost.connect(self.cancel)
         self.point_requested.connect(self._fly_to_target)
 
     # ------------------------------------------------------------------
@@ -142,7 +146,7 @@ class Pipeline(QObject):
             self._first_show = False
 
         try:
-            self.hotkey.start(self._on_hotkey_press, self._on_hotkey_release)
+            self._start_hotkey()
             if getattr(self.hotkey, "note", ""):
                 log.warning("shortcut: %s", self.hotkey.note)
         except (HotkeyError, OSError) as exc:
@@ -170,7 +174,13 @@ class Pipeline(QObject):
         if self.hotkey.id == "manual":
             return "use the panel button to start and stop listening"
         label = hotkey_label("+".join(self.hotkey.combo))
-        if self.hotkey.id == "gnome":
+        if isinstance(self.hotkey, PortalHotkeyBackend):
+            if self.hotkey.error:
+                return f"Plasma shortcut unavailable. Use the panel button. ({self.hotkey.error})"
+            if not self.hotkey.trigger:
+                return "approve the HeyClicky shortcut in Plasma or use the panel button"
+            label = self.hotkey.trigger
+        elif self.hotkey.id == "gnome":
             # The GNOME backend installs modifiers + Space as the accelerator.
             label = f"{label}+Space"
         if getattr(self.hotkey, "toggle_mode", False):
@@ -237,10 +247,19 @@ class Pipeline(QObject):
             pass
         self.hotkey = resolve_hotkey_backend(self.config)
         try:
-            self.hotkey.start(self._on_hotkey_press, self._on_hotkey_release)
-            self.status_changed.emit(self.shortcut_hint())
+            self._start_hotkey()
+            self._emit_shortcut_hint()
         except (HotkeyError, OSError) as exc:
             self._report_error(f"global shortcut unavailable: {exc}")
+
+    def _start_hotkey(self) -> None:
+        if isinstance(self.hotkey, PortalHotkeyBackend):
+            self.hotkey.on_status = self._shortcut_status_changed.emit
+            self.hotkey.on_lost = self._shortcut_lost.emit
+        self.hotkey.start(self._on_hotkey_press, self._on_hotkey_release)
+
+    def _emit_shortcut_hint(self) -> None:
+        self.status_changed.emit(self.shortcut_hint())
 
     # ------------------------------------------------------------------
     # Push-to-talk

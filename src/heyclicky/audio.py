@@ -164,6 +164,9 @@ class MicrophoneRecorder:
 
     # -- internals ------------------------------------------------------
     def _build_command(self) -> list[str]:
+        if self.device in ("", "default") and shutil.which("parec"):
+            return ["parec", "--format=s16le", "--rate", str(self.sample_rate),
+                    "--channels", str(CHANNELS), "--raw"]
         if shutil.which("arecord"):
             return [
                 "arecord",

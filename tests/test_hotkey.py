@@ -112,7 +112,21 @@ def _config_with(monkeypatch, combo, backend="auto", mode="auto"):
     for name in ("evdev", "pynput", "gnome"):
         monkeypatch.setitem(BACKEND_CLASSES, name, _TogglelessFake)
     monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "GNOME")
     return config
+
+
+def test_kde_wayland_prefers_portal(monkeypatch):
+    config = _config_with(monkeypatch, "ctrl+alt")
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "KDE")
+
+    class Portal(_TogglelessFake):
+        id = "portal"
+
+    monkeypatch.setitem(BACKEND_CLASSES, "portal", Portal)
+    backend = resolve_hotkey_backend(config)
+    assert backend.id == "portal"
+    assert not backend.toggle_mode
 
 
 def test_fn_combo_falls_back_when_firmware_hides_fn(monkeypatch):

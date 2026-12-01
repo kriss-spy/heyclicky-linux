@@ -15,6 +15,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -92,11 +93,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "screencast_restore_token": "",
     },
     "hotkey": {
-        # auto | evdev | pynput | gnome | manual
+        # auto | portal | evdev | pynput | gnome | manual
         "backend": "auto",
-        # Modifier-only chord. Ctrl+Alt+Space is free on stock GNOME/KDE and
-        # does not collide with the shell's Super shortcuts.
-        "combo": "ctrl+alt",
+        # The portal adds Space to these modifiers.
+        "combo": "ctrl+alt+shift",
         # auto | hold | toggle. auto = toggle for Fn chords, hold otherwise.
         "mode": "auto",
         # Used when the keyboard/firmware cannot report one of the modifiers.
@@ -149,19 +149,10 @@ def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any
 def _load_env_file() -> None:
     """Load ``KEY=value`` pairs from a ``.env`` file into os.environ.
 
-    Existing environment variables are never overwritten. The file is looked up
-    in, in order: ``$HEYCLICKY_CONFIG_DIR/.env``, ``$XDG_CONFIG_HOME/heyclicky/.env``
-    and ``./.env`` relative to the current working directory. A simple parser is
-    used so no extra dependency (python-dotenv) is required.
+    Existing environment variables take precedence. Look in the active config
+    directory first and then the current working directory.
     """
-    candidates: list[Path] = []
-    config_dir = os.environ.get(CONFIG_DIR_ENV)
-    if config_dir:
-        candidates.append(Path(config_dir).expanduser() / ".env")
-    xdg = os.environ.get("XDG_CONFIG_HOME")
-    if xdg:
-        candidates.append(Path(xdg).expanduser() / APP_NAME / ".env")
-    candidates.append(Path.cwd() / ".env")
+    candidates = [config_dir() / ".env", Path.cwd() / ".env"]
 
     seen: set[Path] = set()
     for path in candidates:
@@ -191,7 +182,8 @@ def _env_overrides() -> dict[str, Any]:
     overrides: dict[str, Any] = {"llm": {}, "tts": {}}
     if value := os.environ.get("GROQ_API_KEY"):
         overrides["llm"].setdefault("groq", {})["api_key"] = value
-    if value := os.environ.get("OPENROUTER_GEMMA_API_KEY") or os.environ.get("OPENROUTER_API_KEY"):
+    if value := (os.environ.get("HEYCLICKY_OPENROUTER_API_KEY")
+                 or os.environ.get("OPENROUTER_GEMMA_API_KEY") or os.environ.get("OPENROUTER_API_KEY")):
         overrides["llm"].setdefault("openrouter", {})["api_key"] = value
     if value := os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY"):
         overrides["llm"].setdefault("gemini", {})["api_key"] = value
@@ -234,10 +226,20 @@ class Config:
     def save(self) -> None:
         target = self.path or config_path()
         target.parent.mkdir(parents=True, exist_ok=True)
-        tmp = target.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(self.data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        os.chmod(tmp, 0o600)
-        tmp.replace(target)
+        stored = copy.deepcopy(self.data)
+        for provider, settings in _env_overrides()["llm"].items():
+            if isinstance(settings, dict) and settings.get("api_key"):
+                section = stored.get("llm", {}).get(provider, {})
+                if section.get("api_key") == settings["api_key"]:
+                    section.pop("api_key")
+        descriptor, name = tempfile.mkstemp(dir=target.parent, prefix=".heyclicky-", suffix=".tmp")
+        tmp = Path(name)
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+                stream.write(json.dumps(stored, indent=2, sort_keys=True) + "\n")
+            tmp.replace(target)
+        finally:
+            tmp.unlink(missing_ok=True)
 
     def save_public_copy(self, target: Path) -> None:
         """Write the config with API keys redacted (used by --doctor)."""
@@ -269,10 +271,10 @@ def load_config() -> Config:
     # fn+super was the old default, but most laptop firmware never exposes the
     # Fn key to Linux, so those installs silently fell back to a Super chord
     # that GNOME often reserves for its own shortcuts. Move old installs to the
-    # free Ctrl+Alt+Space binding; users can still pick fn+super in Settings.
+    # current default; users can still pick fn+super in Settings.
     hotkey = data.setdefault("hotkey", {})
     if str(hotkey.get("combo", "")).strip().lower() == "fn+super":
-        hotkey["combo"] = "ctrl+alt"
+        hotkey["combo"] = DEFAULT_CONFIG["hotkey"]["combo"]
         if str(hotkey.get("fallback_combo", "")).strip().lower() in ("", "super+alt"):
             hotkey["fallback_combo"] = "ctrl+shift"
     return Config(data=data, path=path)
